@@ -8,14 +8,15 @@
  * - Item atrasado mais de 24 h não é publicado sozinho: fica marcado "atrasado" para o Mateus decidir.
  * - Depois de publicar, apaga o vídeo de reels/.
  *
- * O vídeo vai direto do arquivo para a Meta (envio "resumable"): o repositório pode ser privado,
- * e nenhum vídeo fica num link público antes da hora.
  * Token: variável META_IG_ACCESS_TOKEN (segredo do repositório). Nunca é impresso.
+ * O vídeo precisa estar no ar no GitHub Pages: https://spidermanmfs.github.io/livrinho-reels/reels/<arquivo>
+ * (igual ao No Play No Games: a conta com login do Instagram não aceita o envio direto do arquivo, só video_url)
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
 const API = 'https://graph.instagram.com/v21.0';
+const SITE = 'https://spidermanmfs.github.io/livrinho-reels';
 const TOKEN = process.env.META_IG_ACCESS_TOKEN;
 const AGENDA = path.resolve('agenda.json');
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -29,20 +30,12 @@ async function post(seg, params) {
 }
 
 async function publicar(item) {
-  const arq = path.join('reels', item.arquivo);
-  if (!fs.existsSync(arq)) throw new Error(`o vídeo não está em ${arq}`);
-  const bytes = fs.readFileSync(arq);
   if (item.legenda.length > 2200) throw new Error('legenda com mais de 2200 caracteres');
-
-  // 1. contêiner do Reel com envio direto do arquivo
-  const cont = await post('me/media', { media_type: 'REELS', upload_type: 'resumable', caption: item.legenda, thumb_offset: String(item.capaMs ?? 3000), share_to_feed: 'true' });
-  // 2. envio do vídeo
-  const up = await fetch(cont.uri || `https://rupload.facebook.com/ig-api-upload/v21.0/${cont.id}`, {
-    method: 'POST', headers: { Authorization: `OAuth ${TOKEN}`, offset: '0', file_size: String(bytes.length) }, body: bytes,
-  });
-  const upd = await up.json().catch(() => ({}));
-  if (!up.ok || upd.success === false) throw new Error(`envio do vídeo falhou: ${JSON.stringify(upd).slice(0, 200)}`);
-  // 3. espera a Meta processar e publica
+  const videoUrl = `${SITE}/reels/${encodeURIComponent(item.arquivo)}`;
+  const head = await fetch(videoUrl, { method: 'HEAD' });
+  if (!head.ok) throw new Error(`o vídeo ainda não está no site (${head.status}): ${videoUrl}`);
+  const cont = await post('me/media', { media_type: 'REELS', video_url: videoUrl, caption: item.legenda, thumb_offset: String(item.capaMs ?? 3000), share_to_feed: 'true' });
+  // espera a Meta processar e publica
   for (let i = 0; i < 60; i++) {
     await espera(5000);
     const st = await (await fetch(`${API}/${cont.id}?fields=status_code,status&access_token=${encodeURIComponent(TOKEN)}`)).json().catch(() => ({}));
